@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+
+    function isValidUser(data) {
+      return (
+        data.keys().hasAny(['updatedAt']) &&
+        data.updatedAt == request.time &&
+        (data.keys().hasAll(['name']) ? (data.name is string && data.name.size() <= 100) : true) &&
+        (data.keys().hasAll(['age']) ? (data.age is string && data.age.size() <= 10) : true) &&
+        (data.keys().hasAll(['weight']) ? (data.weight is string && data.weight.size() <= 20) : true) &&
+        (data.keys().hasAll(['goals']) ? (data.goals is string && data.goals.size() <= 250) : true) &&
+        (data.keys().hasAll(['email']) ? (data.email is string && data.email.size() <= 150) : true) &&
+        (data.keys().hasAll(['createdAt']) ? (data.createdAt == request.time) : true)
+      );
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      // No allow list for PII isolation.
+      
+      allow create: if isSignedIn() && request.auth.uid == userId
+                    && isValidId(userId)
+                    && isValidUser(incoming())
+                    && incoming().keys().hasAll(['createdAt', 'updatedAt']);
+                    
+      allow update: if isSignedIn() && request.auth.uid == userId
+                    && isValidId(userId)
+                    && isValidUser(incoming())
+                    && incoming().diff(existing()).affectedKeys().hasOnly([
+                        'name', 'age', 'weight', 'goals', 'updatedAt'
+                    ]);
+                    
+      allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(userId);
+    }
+  }
+}
